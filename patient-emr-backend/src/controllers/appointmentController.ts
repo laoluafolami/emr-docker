@@ -342,6 +342,85 @@ export const deleteAppointment = async (req: Request, res: Response, next: NextF
 };
 
 /**
+ * GET /api/appointments/doctor
+ * Get appointments for the authenticated doctor
+ */
+export const getDoctorAppointments = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const doctorId = req.user!.userId;
+    const userRole = req.user!.role;
+
+    // Ensure user is a doctor
+    if (userRole !== 'DOCTOR') {
+      throw new ApiError(403, 'Only doctors can access this endpoint');
+    }
+
+    const { startDate, endDate, status } = req.query;
+
+    let whereClause: any = {
+      doctorId,
+    };
+
+    // Filter by status if provided
+    if (status) {
+      whereClause.status = status as AppointmentStatus;
+    }
+
+    // Filter by date range if provided
+    if (startDate || endDate) {
+      whereClause.scheduledAt = {};
+      if (startDate) {
+        whereClause.scheduledAt.gte = new Date(startDate as string);
+      }
+      if (endDate) {
+        whereClause.scheduledAt.lte = new Date(endDate as string);
+      }
+    }
+
+    const appointments = await prisma.appointment.findMany({
+      where: whereClause,
+      include: {
+        patient: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+            dateOfBirth: true,
+            patientProfile: {
+              select: {
+                bloodType: true,
+                allergies: true,
+                emergencyContact: true,
+                emergencyPhone: true,
+              },
+            },
+          },
+        },
+        consultation: {
+          select: {
+            id: true,
+            status: true,
+            notes: true,
+          },
+        },
+      },
+      orderBy: {
+        scheduledAt: 'asc',
+      },
+    });
+
+    res.json({
+      success: true,
+      data: appointments,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * GET /api/appointments/doctors/available
  * Get available doctors for appointments
  */

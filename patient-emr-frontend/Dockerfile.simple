@@ -1,0 +1,45 @@
+# Simplified Dockerfile that serves the React app with Node.js instead of Nginx
+
+FROM node:18-alpine
+
+# Set working directory
+WORKDIR /app
+
+# Copy package files
+COPY package*.json ./
+
+# Install dependencies and a simple HTTP server
+RUN npm ci && npm install -g serve
+
+# Copy source code
+COPY . .
+
+# Build arguments for environment variables
+ARG REACT_APP_API_URL
+ARG REACT_APP_JWT_STORAGE_KEY
+ARG REACT_APP_SESSION_TIMEOUT
+ARG REACT_APP_APP_NAME
+ARG REACT_APP_APP_VERSION
+ARG REACT_APP_ENVIRONMENT
+
+# Set environment variables for build
+ENV REACT_APP_API_URL=$REACT_APP_API_URL
+ENV REACT_APP_JWT_STORAGE_KEY=$REACT_APP_JWT_STORAGE_KEY
+ENV REACT_APP_SESSION_TIMEOUT=$REACT_APP_SESSION_TIMEOUT
+ENV REACT_APP_APP_NAME=$REACT_APP_APP_NAME
+ENV REACT_APP_APP_VERSION=$REACT_APP_APP_VERSION
+ENV REACT_APP_ENVIRONMENT=$REACT_APP_ENVIRONMENT
+
+# Build the application for production
+RUN npm run build
+
+# Create non-root user
+RUN addgroup -g 1001 -S nodejs && adduser -S frontend -u 1001
+RUN chown -R frontend:nodejs /app
+USER frontend
+
+# Expose port 3000 (instead of 80)
+EXPOSE 3000
+
+# Serve the built application
+CMD ["serve", "-s", "build", "-l", "3000"]

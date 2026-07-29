@@ -1,22 +1,30 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { EmptyState } from '../../components/dashboard/EmptyState';
+import { messagesService } from '../../services/messagesService';
+import { patientsService } from '../../services/patientsService';
 
-const patients = [
-  { id: 1, name: 'John Doe', patientId: 'P-001' },
-  { id: 2, name: 'Mary Johnson', patientId: 'P-002' },
-  { id: 3, name: 'Robert Chen', patientId: 'P-003' },
-  { id: 4, name: 'Sarah Williams', patientId: 'P-004' },
-];
+interface PatientOption {
+  id: string;
+  name: string;
+  patientId: string;
+}
 
-const initialMessages = [
-  { id: 1, from: 'John Doe', fromId: 1, subject: 'Question about medication', content: 'Dr. Smith, I have been experiencing some side effects from the Metformin. Should I reduce the dosage?', time: '2h ago', date: 'Dec 15, 2024', unread: true, fromPatient: true },
-  { id: 2, from: 'Mary Johnson', fromId: 2, subject: 'Follow-up appointment', content: 'Hello Doctor, I wanted to confirm my appointment for next week. Also, my blood sugar readings have been improving.', time: '1d ago', date: 'Dec 14, 2024', unread: true, fromPatient: true },
-  { id: 3, from: 'Robert Chen', fromId: 3, subject: 'ECG results concern', content: 'I received my ECG report and I am a bit worried about the results. Can we discuss this at our next appointment?', time: '2d ago', date: 'Dec 13, 2024', unread: false, fromPatient: true },
-];
+interface MessageData {
+  id: string;
+  from: string;
+  fromId: string;
+  subject: string;
+  content: string;
+  time: string;
+  date: string;
+  unread: boolean;
+  fromPatient: boolean;
+}
 
 export const DoctorMessagesPage: React.FC = () => {
-  const [messages, setMessages] = useState(initialMessages);
-  const [selected, setSelected] = useState<typeof initialMessages[0] | null>(null);
+  const [messages, setMessages] = useState<MessageData[]>([]);
+  const [patients, setPatients] = useState<PatientOption[]>([]);
+  const [selected, setSelected] = useState<MessageData | null>(null);
   const [showCompose, setShowCompose] = useState(false);
   const [reply, setReply] = useState('');
   const [composePatient, setComposePatient] = useState('');
@@ -24,30 +32,151 @@ export const DoctorMessagesPage: React.FC = () => {
   const [composeContent, setComposeContent] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  const handleSelect = (msg: typeof initialMessages[0]) => {
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  const fetchData = async () => {
+    try {
+      setLoading(true);
+      
+      // Fetch messages and patients in parallel
+      const [messagesData, patientsData] = await Promise.all([
+        messagesService.getMessages().catch(() => []),
+        patientsService.getPatients().catch(() => [])
+      ]);
+
+      // Transform messages data
+      const transformedMessages = messagesData.map(msg => ({
+        id: msg.id,
+        from: msg.sender ? `${msg.sender.firstName} ${msg.sender.lastName}` : 'Unknown',
+        fromId: msg.senderId,
+        subject: msg.subject,
+        content: msg.content,
+        time: formatMessageTime(msg.createdAt),
+        date: new Date(msg.createdAt).toLocaleDateString('en-US', { 
+          month: 'long', 
+          day: 'numeric', 
+          year: 'numeric' 
+        }),
+        unread: !msg.isRead,
+        fromPatient: msg.sender?.role === 'PATIENT'
+      }));
+
+      // Transform patients data
+      const transformedPatients = patientsData.map(patient => ({
+        id: patient.id,
+        name: `${patient.firstName} ${patient.lastName}`,
+        patientId: patient.patientProfile?.patientId || `P-${patient.id.slice(-3)}`
+      }));
+
+      setMessages(transformedMessages);
+      setPatients(transformedPatients);
+    } catch (error) {
+      console.error('Error fetching data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const formatMessageTime = (timestamp: string): string => {
+    const date = new Date(timestamp);
+    const now = new Date();
+    const diffInHours = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60));
+    
+    if (diffInHours < 1) return 'Just now';
+    if (diffInHours < 24) return `${diffInHours}h ago`;
+    
+    const diffInDays = Math.floor(diffInHours / 24);
+    if (diffInDays < 7) return `${diffInDays}d ago`;
+    
+    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  };
+
+  const handleSelect = async (msg: MessageData) => {
     setSelected(msg);
-    setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, unread: false } : m));
     setReply('');
+    
+    // Mark as read if unread
+    if (msg.unread) {
+      try {
+        await messagesService.markAsRead(msg.id);
+        setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, unread: false } : m));
+      } catch (error) {
+        console.error('Error marking message as read:', error);
+      }
+    }
   };
 
   const handleReply = async () => {
     if (!reply.trim() || !selected) return;
     setSending(true);
-    await new Promise(r => setTimeout(r, 800));
-    setSending(false);
-    setReply('');
-    alert(`Reply sent to ${selected.from}`);
+    try {
+      await messagesService.sendMessage({
+        receiverId: selected.fromId,
+        subject: `Re: ${selected.subject}`,
+        content: reply
+      });
+      setReply('');
+      alert(`Reply sent to ${selected.from}`);
+    } catch (error) {
+      console.error('Error sending reply:', error);
+      alert('Failed to send reply. Please try again.');
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleCompose = async (e: React.FormEvent) => {
     e.preventDefault();
     setSending(true);
-    await new Promise(r => setTimeout(r, 1000));
-    setSending(false);
-    setSent(true);
-    setTimeout(() => { setSent(false); setShowCompose(false); setComposePatient(''); setComposeSubject(''); setComposeContent(''); }, 2000);
+    try {
+      const selectedPatientData = patients.find(p => p.name === composePatient);
+      if (!selectedPatientData) {
+        throw new Error('Patient not found');
+      }
+
+      await messagesService.sendMessage({
+        receiverId: selectedPatientData.id,
+        subject: composeSubject,
+        content: composeContent
+      });
+
+      setSent(true);
+      setTimeout(() => { 
+        setSent(false); 
+        setShowCompose(false); 
+        setComposePatient(''); 
+        setComposeSubject(''); 
+        setComposeContent(''); 
+        fetchData(); // Refresh messages
+      }, 2000);
+    } catch (error) {
+      console.error('Error sending message:', error);
+      alert('Failed to send message. Please try again.');
+    } finally {
+      setSending(false);
+    }
   };
+
+  if (loading) {
+    return (
+      <div className="space-y-6 animate-fade-in">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">Messages</h1>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">Loading patient communications...</p>
+          </div>
+        </div>
+        <div className="grid lg:grid-cols-5 gap-4 h-[calc(100vh-280px)] min-h-[400px]">
+          <div className="lg:col-span-2 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+          <div className="lg:col-span-3 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+        </div>
+      </div>
+    );
+  }
 
   const unreadCount = messages.filter(m => m.unread).length;
 

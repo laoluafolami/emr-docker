@@ -6,6 +6,7 @@ import {
   updateAppointment,
   deleteAppointment,
   getAvailableDoctors,
+  getDoctorAppointments,
 } from '../controllers/appointmentController';
 import { authenticate, patientOnly, doctorOnly, staffOnly } from '../middleware/auth';
 
@@ -16,6 +17,9 @@ router.use(authenticate);
 
 // Get available doctors (all authenticated users)
 router.get('/doctors/available', getAvailableDoctors);
+
+// Get doctor's appointments (doctors only)
+router.get('/doctor', doctorOnly, getDoctorAppointments);
 
 // Create appointment (patients only)
 router.post('/', patientOnly, createAppointment);

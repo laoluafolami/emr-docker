@@ -1,28 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { StatCard } from '../../components/dashboard/StatCard';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
-
-const patients = [
-  { id: 1, name: 'John Doe', age: 45, condition: 'Hypertension', lastVisit: 'Today', status: 'active', avatar: '👤' },
-  { id: 2, name: 'Mary Johnson', age: 32, condition: 'Diabetes Type 2', lastVisit: 'Yesterday', status: 'active', avatar: '👤' },
-  { id: 3, name: 'Robert Chen', age: 58, condition: 'Cardiac Arrhythmia', lastVisit: 'Dec 10', status: 'monitoring', avatar: '👤' },
-  { id: 4, name: 'Sarah Williams', age: 27, condition: 'Asthma', lastVisit: 'Dec 8', status: 'stable', avatar: '👤' },
-  { id: 5, name: 'David Brown', age: 63, condition: 'COPD', lastVisit: 'Dec 5', status: 'monitoring', avatar: '👤' },
-];
-
-const todaySchedule = [
-  { time: '09:00', patient: 'John Doe', type: 'Follow-up', duration: '30 min', status: 'completed' },
-  { time: '10:00', patient: 'Mary Johnson', type: 'Consultation', duration: '45 min', status: 'completed' },
-  { time: '14:30', patient: 'Robert Chen', type: 'Review', duration: '30 min', status: 'upcoming' },
-  { time: '15:30', patient: 'Sarah Williams', type: 'New Patient', duration: '60 min', status: 'upcoming' },
-];
-
-const pendingLabs = [
-  { patient: 'John Doe', test: 'HbA1c', date: 'Dec 12', priority: 'normal' },
-  { patient: 'Robert Chen', test: 'ECG Report', date: 'Dec 11', priority: 'urgent' },
-  { patient: 'David Brown', test: 'Pulmonary Function', date: 'Dec 10', priority: 'normal' },
-];
+import { AppointmentSchedule } from '../../components/dashboard/AppointmentSchedule';
+import { appointmentsService } from '../../services/appointmentsService';
+import { patientsService } from '../../services/patientsService';
+import { labResultsService } from '../../services/labResultsService';
+import { dashboardService } from '../../services/dashboardService';
 
 const statusColors: Record<string, string> = {
   active: 'bg-secondary-100 text-secondary-700 dark:bg-secondary-900/40 dark:text-secondary-300',
@@ -30,17 +14,105 @@ const statusColors: Record<string, string> = {
   stable: 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300',
   completed: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400',
   upcoming: 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300',
+  pending: 'bg-accent-100 text-accent-700 dark:bg-accent-900/40 dark:text-accent-300',
+  urgent: 'bg-error-100 text-error-700 dark:bg-error-900/40 dark:text-error-300',
+  normal: 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300',
 };
 
 export const DoctorDashboard: React.FC = () => {
   const { user } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
+  const [patients, setPatients] = useState<any[]>([]);
+  const [pendingLabs, setPendingLabs] = useState<any[]>([]);
+  const [overview, setOverview] = useState<any>({});
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, []);
+
+  const fetchDashboardData = async () => {
+    try {
+      setLoading(true);
+      
+      // Fetch all dashboard data in parallel
+      const [
+        patientsData,
+        pendingLabsData,
+        overviewData
+      ] = await Promise.all([
+        patientsService.getPatients().catch(() => []),
+        labResultsService.getPendingLabResults().catch(() => []),
+        dashboardService.getQuickOverview().catch(() => ({}))
+      ]);
+
+      // Transform patients data
+      const transformedPatients = patientsData.map(patient => ({
+        id: patient.id,
+        name: `${patient.firstName} ${patient.lastName}`,
+        age: calculateAge(patient.dateOfBirth),
+        condition: patient.patientProfile?.allergies || 'General Care',
+        lastVisit: 'Recent', // This would need to come from appointments
+        status: patient.status.toLowerCase(),
+        avatar: '👤'
+      }));
+
+      // Transform pending labs data
+      const transformedPendingLabs = pendingLabsData.slice(0, 3).map(lab => ({
+        patient: `${lab.patient?.firstName || 'Unknown'} ${lab.patient?.lastName || ''}`.trim(),
+        test: lab.testName,
+        date: new Date(lab.orderedAt).toLocaleDateString('en-US', { 
+          month: 'short', 
+          day: 'numeric' 
+        }),
+        priority: lab.flag ? 'urgent' : 'normal'
+      }));
+
+      setPatients(transformedPatients);
+      setPendingLabs(transformedPendingLabs);
+      setOverview(overviewData);
+    } catch (error) {
+      console.error('Error fetching dashboard data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const calculateAge = (dateOfBirth?: string): number => {
+    if (!dateOfBirth) return 0;
+    const today = new Date();
+    const birthDate = new Date(dateOfBirth);
+    let age = today.getFullYear() - birthDate.getFullYear();
+    const monthDiff = today.getMonth() - birthDate.getMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+      age--;
+    }
+    return age;
+  };
 
   const filteredPatients = patients.filter(
     (p) =>
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.condition.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  if (loading) {
+    return (
+      <div className="space-y-6 animate-fade-in">
+        {/* Loading skeleton */}
+        <div className="h-32 bg-gradient-to-r from-purple-500 to-indigo-400 rounded-2xl animate-pulse"></div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map(i => (
+            <div key={i} className="h-24 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+          ))}
+        </div>
+        <div className="grid lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 h-64 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+          <div className="h-64 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -55,25 +127,49 @@ export const DoctorDashboard: React.FC = () => {
         <div className="relative mt-4 flex flex-wrap gap-3">
           <div className="flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2">
             <span className="text-sm">👥</span>
-            <span className="text-xs font-medium">5 active patients</span>
+            <span className="text-xs font-medium">{overview.activePatients || patients.length} active patients</span>
           </div>
           <div className="flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2">
             <span className="text-sm">🔬</span>
-            <span className="text-xs font-medium">3 labs to review</span>
+            <span className="text-xs font-medium">{pendingLabs.length} labs to review</span>
           </div>
           <div className="flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2">
             <span className="text-sm">📝</span>
-            <span className="text-xs font-medium">2 reports pending</span>
+            <span className="text-xs font-medium">{overview.appointmentsToday || 0} appointments today</span>
           </div>
         </div>
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="Today's Patients" value="4" subtitle="2 remaining" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} gradient="from-purple-500 to-indigo-400" />
-        <StatCard title="Total Patients" value="5" subtitle="Under active care" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" /></svg>} gradient="from-blue-500 to-cyan-400" />
-        <StatCard title="Pending Labs" value="3" subtitle="1 urgent" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" /></svg>} gradient="from-orange-500 to-amber-400" />
-        <StatCard title="Reports Due" value="2" subtitle="This week" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>} gradient="from-emerald-500 to-teal-400" />
+        <StatCard 
+          title="Today's Patients" 
+          value={(overview.appointmentsToday || 0).toString()} 
+          subtitle="scheduled today" 
+          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} 
+          gradient="from-purple-500 to-indigo-400" 
+        />
+        <StatCard 
+          title="Total Patients" 
+          value={patients.length.toString()} 
+          subtitle="Under active care" 
+          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" /></svg>} 
+          gradient="from-blue-500 to-cyan-400" 
+        />
+        <StatCard 
+          title="Pending Labs" 
+          value={pendingLabs.length.toString()} 
+          subtitle={`${pendingLabs.filter(l => l.priority === 'urgent').length} urgent`} 
+          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" /></svg>} 
+          gradient="from-orange-500 to-amber-400" 
+        />
+        <StatCard 
+          title="Reports Due" 
+          value="0" 
+          subtitle="This week" 
+          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>} 
+          gradient="from-emerald-500 to-teal-400" 
+        />
       </div>
 
       {/* Main grid */}
@@ -102,7 +198,7 @@ export const DoctorDashboard: React.FC = () => {
             {filteredPatients.map((patient) => (
               <div key={patient.id} className="flex items-center gap-3 p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 hover:bg-purple-50 dark:hover:bg-purple-950/20 transition-colors cursor-pointer group">
                 <div className="w-10 h-10 rounded-xl bg-purple-100 dark:bg-purple-900/40 flex items-center justify-center font-bold text-purple-600 dark:text-purple-400 text-sm flex-shrink-0">
-                  {patient.name.split(' ').map(n => n[0]).join('')}
+                  {patient.name.split(' ').map((n: string) => n[0]).join('')}
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-100 truncate">{patient.name}</p>
@@ -121,25 +217,7 @@ export const DoctorDashboard: React.FC = () => {
         </div>
 
         {/* Today's schedule */}
-        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-5 shadow-elevation-1">
-          <SectionHeader title="Today's Schedule" subtitle={new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })} />
-          <div className="space-y-3">
-            {todaySchedule.map((slot, i) => (
-              <div key={i} className={`flex items-start gap-3 p-3 rounded-xl transition-colors ${slot.status === 'upcoming' ? 'bg-purple-50 dark:bg-purple-950/20 border border-purple-100 dark:border-purple-900/40' : 'bg-neutral-50 dark:bg-neutral-800/50'}`}>
-                <div className="text-right flex-shrink-0 w-12">
-                  <p className="text-xs font-bold text-neutral-700 dark:text-neutral-200">{slot.time}</p>
-                  <p className="text-[10px] text-neutral-400">{slot.duration}</p>
-                </div>
-                <div className={`w-0.5 self-stretch rounded-full flex-shrink-0 ${slot.status === 'upcoming' ? 'bg-purple-400' : 'bg-neutral-200 dark:bg-neutral-700'}`} />
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-neutral-800 dark:text-neutral-100 truncate">{slot.patient}</p>
-                  <p className="text-[10px] text-neutral-500 dark:text-neutral-400">{slot.type}</p>
-                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${statusColors[slot.status]}`}>{slot.status}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <AppointmentSchedule />
       </div>
 
       {/* Pending labs */}

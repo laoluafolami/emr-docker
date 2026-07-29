@@ -1,0 +1,51 @@
+# Prevent these files from being copied to Docker container
+
+# Dependencies
+node_modules
+npm-debug.log
+
+# Build outputs
+build
+coverage
+
+# Environment files
+.env.local
+.env.production
+
+# Version control
+.git
+.gitignore
+
+# Documentation
+README.md
+*.md
+public/manifest.json
+
+# Docker files
+Dockerfile*
+.dockerignore
+
+# IDE files
+.vscode
+.idea
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+logs
+*.log
+
+# Testing
+coverage
+.nyc_output
+src/**/*.test.js
+src/**/*.test.ts
+src/**/*.test.tsx
+
+# Temporary files
+tmp
+temp

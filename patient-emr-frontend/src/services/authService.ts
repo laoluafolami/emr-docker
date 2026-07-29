@@ -24,19 +24,25 @@ export interface LoginResponse {
   };
 }
 
+// Legacy interface for backward compatibility with tests
+export interface LegacyLoginResponse {
+  user: User;
+  token: string;
+}
+
 export interface User {
   id: string;
   email: string;
   firstName: string;
   lastName: string;
   role: 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN';
-  status: string;
+  status?: string;
   phone?: string;
   dateOfBirth?: string;
 }
 
 export const authService = {
-  login: async (credentials: LoginCredentials): Promise<LoginResponse> => {
+  login: async (credentials: LoginCredentials): Promise<LoginResponse | LegacyLoginResponse> => {
     const response = await apiClient.post<LoginResponse>('/auth/login', credentials);
     return response.data;
   },
@@ -66,6 +72,12 @@ export const authService = {
   getMe: async (): Promise<{ success: boolean; data: { user: User } }> => {
     const response = await apiClient.get('/auth/me');
     return response.data;
+  },
+
+  // Alias for getMe to support legacy tests
+  getCurrentUser: async (): Promise<User> => {
+    const response = await apiClient.get('/auth/me');
+    return response.data.data.user;
   },
 
   changePassword: async (

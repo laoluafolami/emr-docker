@@ -1,27 +1,28 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { EmptyState } from '../../components/dashboard/EmptyState';
+import { appointmentsService } from '../../services/appointmentsService';
 
-const doctors = [
-  { id: 1, name: 'Dr. James Smith', specialty: 'General Practice', avatar: '👨‍⚕️', available: true },
-  { id: 2, name: 'Dr. Sarah Lee', specialty: 'Cardiology', avatar: '👩‍⚕️', available: true },
-  { id: 3, name: 'Dr. Michael Chen', specialty: 'Dermatology', avatar: '👨‍⚕️', available: true },
-  { id: 4, name: 'Dr. Emily Davis', specialty: 'Neurology', avatar: '👩‍⚕️', available: false },
-];
+interface Doctor {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  doctorProfile: {
+    specialization: string;
+    department: string;
+    licenseNumber: string;
+  };
+}
 
 const timeSlots = ['09:00 AM', '09:30 AM', '10:00 AM', '10:30 AM', '11:00 AM', '11:30 AM', '02:00 PM', '02:30 PM', '03:00 PM', '03:30 PM', '04:00 PM', '04:30 PM'];
 
-const existingAppointments = [
-  { id: 1, doctor: 'Dr. James Smith', specialty: 'General Practice', date: 'Dec 17, 2024', time: '2:30 PM', status: 'confirmed', reason: 'Annual checkup', avatar: '👨‍⚕️' },
-  { id: 2, doctor: 'Dr. Sarah Lee', specialty: 'Cardiology', date: 'Dec 20, 2024', time: '10:00 AM', status: 'scheduled', reason: 'Follow-up consultation', avatar: '👩‍⚕️' },
-  { id: 3, doctor: 'Dr. Michael Chen', specialty: 'Dermatology', date: 'Nov 30, 2024', time: '3:15 PM', status: 'completed', reason: 'Skin examination', avatar: '👨‍⚕️' },
-  { id: 4, doctor: 'Dr. James Smith', specialty: 'General Practice', date: 'Nov 15, 2024', time: '9:00 AM', status: 'completed', reason: 'Blood pressure review', avatar: '👨‍⚕️' },
-];
-
 const statusConfig: Record<string, { label: string; color: string; dot: string }> = {
-  confirmed: { label: 'Confirmed', color: 'bg-secondary-100 text-secondary-700 dark:bg-secondary-900/40 dark:text-secondary-300', dot: 'bg-secondary-500' },
   scheduled: { label: 'Scheduled', color: 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300', dot: 'bg-primary-500' },
+  confirmed: { label: 'Confirmed', color: 'bg-secondary-100 text-secondary-700 dark:bg-secondary-900/40 dark:text-secondary-300', dot: 'bg-secondary-500' },
+  in_progress: { label: 'In Progress', color: 'bg-accent-100 text-accent-700 dark:bg-accent-900/40 dark:text-accent-300', dot: 'bg-accent-500' },
   completed: { label: 'Completed', color: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400', dot: 'bg-neutral-400' },
   cancelled: { label: 'Cancelled', color: 'bg-error-100 text-error-700 dark:bg-error-900/40 dark:text-error-300', dot: 'bg-error-500' },
+  no_show: { label: 'No Show', color: 'bg-error-100 text-error-700 dark:bg-error-900/40 dark:text-error-300', dot: 'bg-error-500' },
 };
 
 type BookingStep = 'doctor' | 'datetime' | 'reason' | 'confirm' | 'success';
@@ -30,20 +31,117 @@ export const AppointmentsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'upcoming' | 'past'>('upcoming');
   const [showBooking, setShowBooking] = useState(false);
   const [step, setStep] = useState<BookingStep>('doctor');
-  const [selectedDoctor, setSelectedDoctor] = useState<typeof doctors[0] | null>(null);
+  const [selectedDoctor, setSelectedDoctor] = useState<Doctor | null>(null);
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedTime, setSelectedTime] = useState('');
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [loadingDoctors, setLoadingDoctors] = useState(false);
+  const [appointments, setAppointments] = useState<any[]>([]);
+  const [loadingAppointments, setLoadingAppointments] = useState(true);
 
-  const upcoming = existingAppointments.filter(a => a.status !== 'completed');
-  const past = existingAppointments.filter(a => a.status === 'completed');
+  // Fetch appointments on component mount
+  useEffect(() => {
+    fetchAppointments();
+  }, []);
+
+  // Fetch available doctors when booking modal opens
+  useEffect(() => {
+    if (showBooking && doctors.length === 0) {
+      fetchDoctors();
+    }
+  }, [showBooking, doctors.length]);
+
+  const fetchAppointments = async () => {
+    try {
+      setLoadingAppointments(true);
+      const appointmentData = await appointmentsService.getAppointments();
+      // Transform the API data to match the existing UI format
+      const transformedAppointments = appointmentData.map(apt => ({
+        id: apt.id,
+        doctor: `Dr. ${apt.doctor?.firstName || 'Unknown'} ${apt.doctor?.lastName || ''}`.trim(),
+        specialty: apt.doctor?.doctorProfile?.specialization || 'General Practice',
+        date: new Date(apt.scheduledAt).toLocaleDateString('en-US', { 
+          month: 'short', 
+          day: 'numeric', 
+          year: 'numeric' 
+        }),
+        time: new Date(apt.scheduledAt).toLocaleTimeString('en-US', { 
+          hour: 'numeric', 
+          minute: '2-digit',
+          hour12: true 
+        }),
+        status: apt.status.toLowerCase(),
+        reason: apt.reason || 'General consultation',
+        avatar: getDoctorAvatar({ firstName: apt.doctor?.firstName || 'Doctor' } as Doctor)
+      }));
+      setAppointments(transformedAppointments);
+    } catch (error) {
+      console.error('Error fetching appointments:', error);
+      setAppointments([]);
+    } finally {
+      setLoadingAppointments(false);
+    }
+  };
+
+  const fetchDoctors = async () => {
+    try {
+      setLoadingDoctors(true);
+      const availableDoctors = await appointmentsService.getAvailableDoctors();
+      setDoctors(availableDoctors);
+    } catch (error) {
+      console.error('Error fetching doctors:', error);
+    } finally {
+      setLoadingDoctors(false);
+    }
+  };
+
+  const getDoctorName = (doctor: Doctor) => `Dr. ${doctor.firstName} ${doctor.lastName}`;
+  const getDoctorAvatar = (doctor: Doctor) => {
+    // Simple avatar assignment based on name
+    const avatars = ['👨‍⚕️', '👩‍⚕️'];
+    return avatars[doctor.firstName.charCodeAt(0) % 2];
+  };
+
+  const upcoming = appointments.filter(a => a.status !== 'completed');
+  const past = appointments.filter(a => a.status === 'completed');
 
   const handleBook = async () => {
+    if (!selectedDoctor) return;
+    
     setIsSubmitting(true);
-    await new Promise(r => setTimeout(r, 1500));
-    setIsSubmitting(false);
-    setStep('success');
+    try {
+      // Create the appointment using the API
+      await appointmentsService.createAppointment({
+        doctorId: selectedDoctor.id,
+        scheduledAt: `${selectedDate}T${convertTo24Hour(selectedTime)}:00.000Z`,
+        duration: 30,
+        reason: reason,
+      });
+      setStep('success');
+      // Refresh appointments list
+      fetchAppointments();
+    } catch (error) {
+      console.error('Error creating appointment:', error);
+      // You might want to show an error message to the user here
+      alert('Failed to book appointment. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Helper function to convert 12-hour time to 24-hour format
+  const convertTo24Hour = (time12h: string): string => {
+    const [time, modifier] = time12h.split(' ');
+    let [hours, minutes] = time.split(':');
+    if (hours === '12') {
+      hours = '00';
+    }
+    if (modifier === 'PM') {
+      hours = (parseInt(hours, 10) + 12).toString();
+    }
+    return `${hours.padStart(2, '0')}:${minutes}`;
   };
 
   const resetBooking = () => {
@@ -53,6 +151,7 @@ export const AppointmentsPage: React.FC = () => {
     setSelectedDate('');
     setSelectedTime('');
     setReason('');
+    // Keep doctors list cached for better UX
   };
 
   const today = new Date().toISOString().split('T')[0];
@@ -95,7 +194,25 @@ export const AppointmentsPage: React.FC = () => {
 
       {/* Appointment list */}
       <div className="space-y-3">
-        {(activeTab === 'upcoming' ? upcoming : past).length === 0 ? (
+        {loadingAppointments ? (
+          <div className="space-y-3">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-5 animate-pulse">
+                <div className="flex items-start gap-4">
+                  <div className="w-12 h-12 rounded-2xl bg-neutral-200 dark:bg-neutral-700"></div>
+                  <div className="flex-1">
+                    <div className="h-4 bg-neutral-200 dark:bg-neutral-700 rounded mb-2"></div>
+                    <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-2/3 mb-3"></div>
+                    <div className="flex gap-4">
+                      <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-20"></div>
+                      <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-16"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (activeTab === 'upcoming' ? upcoming : past).length === 0 ? (
           <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-8">
             <EmptyState icon="📅" title="No appointments" description={activeTab === 'upcoming' ? 'Book your first appointment to get started.' : 'No past appointments found.'} action={activeTab === 'upcoming' ? <button onClick={() => setShowBooking(true)} className="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-500 to-cyan-400">Book Now</button> : undefined} />
           </div>
@@ -171,18 +288,41 @@ export const AppointmentsPage: React.FC = () => {
               {step === 'doctor' && (
                 <div className="animate-fade-in space-y-3">
                   <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-4">Select a Doctor</p>
-                  {doctors.map(doc => (
-                    <button key={doc.id} onClick={() => { if (doc.available) { setSelectedDoctor(doc); setStep('datetime'); } }} disabled={!doc.available}
-                      className={`w-full flex items-center gap-4 p-4 rounded-xl border-2 transition-all duration-200 text-left ${selectedDoctor?.id === doc.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/20' : doc.available ? 'border-neutral-200 dark:border-neutral-700 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/50 dark:hover:bg-blue-950/10' : 'border-neutral-100 dark:border-neutral-800 opacity-50 cursor-not-allowed'}`}>
-                      <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center text-xl flex-shrink-0">{doc.avatar}</div>
-                      <div className="flex-1">
-                        <p className="font-semibold text-neutral-800 dark:text-neutral-100">{doc.name}</p>
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400">{doc.specialty}</p>
-                      </div>
-                      {!doc.available && <span className="text-xs text-neutral-400">Unavailable</span>}
-                      {doc.available && <svg className="w-4 h-4 text-neutral-300 dark:text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>}
-                    </button>
-                  ))}
+                  {loadingDoctors ? (
+                    <div className="space-y-3">
+                      {[1, 2, 3].map((i) => (
+                        <div key={i} className="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-neutral-200 dark:border-neutral-700 animate-pulse">
+                          <div className="w-10 h-10 rounded-xl bg-neutral-200 dark:bg-neutral-700"></div>
+                          <div className="flex-1">
+                            <div className="h-4 bg-neutral-200 dark:bg-neutral-700 rounded mb-1"></div>
+                            <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-2/3"></div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : doctors.length === 0 ? (
+                    <div className="text-center py-6">
+                      <p className="text-sm text-neutral-500 dark:text-neutral-400">No doctors available at the moment.</p>
+                      <button 
+                        onClick={fetchDoctors}
+                        className="mt-2 px-4 py-2 text-sm font-semibold text-blue-600 hover:text-blue-700"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : (
+                    doctors.map(doc => (
+                      <button key={doc.id} onClick={() => { setSelectedDoctor(doc); setStep('datetime'); }}
+                        className={`w-full flex items-center gap-4 p-4 rounded-xl border-2 transition-all duration-200 text-left ${selectedDoctor?.id === doc.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/20' : 'border-neutral-200 dark:border-neutral-700 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/50 dark:hover:bg-blue-950/10'}`}>
+                        <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center text-xl flex-shrink-0">{getDoctorAvatar(doc)}</div>
+                        <div className="flex-1">
+                          <p className="font-semibold text-neutral-800 dark:text-neutral-100">{getDoctorName(doc)}</p>
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400">{doc.doctorProfile.specialization || 'General Practice'}</p>
+                        </div>
+                        <svg className="w-4 h-4 text-neutral-300 dark:text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
+                      </button>
+                    ))
+                  )}
                 </div>
               )}
 
@@ -234,8 +374,8 @@ export const AppointmentsPage: React.FC = () => {
                   <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">Confirm Appointment</p>
                   <div className="bg-blue-50 dark:bg-blue-950/20 rounded-xl p-4 space-y-3 border border-blue-100 dark:border-blue-900/40">
                     {[
-                      { label: 'Doctor', value: selectedDoctor?.name },
-                      { label: 'Specialty', value: selectedDoctor?.specialty },
+                      { label: 'Doctor', value: selectedDoctor ? getDoctorName(selectedDoctor) : '' },
+                      { label: 'Specialty', value: selectedDoctor?.doctorProfile.specialization || 'General Practice' },
                       { label: 'Date', value: selectedDate },
                       { label: 'Time', value: selectedTime },
                       { label: 'Reason', value: reason },
@@ -262,7 +402,7 @@ export const AppointmentsPage: React.FC = () => {
                     <svg className="w-10 h-10 text-secondary-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                   </div>
                   <h3 className="text-lg font-bold text-neutral-900 dark:text-white mb-2">Appointment Booked!</h3>
-                  <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-1">Your appointment with <strong>{selectedDoctor?.name}</strong></p>
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-1">Your appointment with <strong>{selectedDoctor ? getDoctorName(selectedDoctor) : ''}</strong></p>
                   <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-6">on <strong>{selectedDate}</strong> at <strong>{selectedTime}</strong> is confirmed.</p>
                   <button onClick={resetBooking} className="px-6 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-500 to-cyan-400">Done</button>
                 </div>

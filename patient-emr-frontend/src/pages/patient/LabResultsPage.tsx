@@ -1,52 +1,98 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { EmptyState } from '../../components/dashboard/EmptyState';
-
-const labResults = [
-  {
-    id: 1, testName: 'Complete Blood Count (CBC)', date: 'Dec 10, 2024', doctor: 'Dr. James Smith', status: 'reviewed',
-    results: [
-      { name: 'WBC', value: '7.2', unit: 'K/µL', range: '4.5–11.0', normal: true },
-      { name: 'RBC', value: '4.8', unit: 'M/µL', range: '4.5–5.5', normal: true },
-      { name: 'Hemoglobin', value: '14.2', unit: 'g/dL', range: '13.5–17.5', normal: true },
-      { name: 'Hematocrit', value: '42', unit: '%', range: '41–53', normal: true },
-      { name: 'Platelets', value: '285', unit: 'K/µL', range: '150–400', normal: true },
-    ],
-    notes: 'All values within normal range. Continue current medications.',
-    flag: false,
-  },
-  {
-    id: 2, testName: 'Lipid Panel', date: 'Dec 8, 2024', doctor: 'Dr. Sarah Lee', status: 'completed',
-    results: [
-      { name: 'Total Cholesterol', value: '215', unit: 'mg/dL', range: '<200', normal: false },
-      { name: 'LDL', value: '138', unit: 'mg/dL', range: '<100', normal: false },
-      { name: 'HDL', value: '52', unit: 'mg/dL', range: '>40', normal: true },
-      { name: 'Triglycerides', value: '145', unit: 'mg/dL', range: '<150', normal: true },
-    ],
-    notes: 'LDL and total cholesterol slightly elevated. Dietary changes recommended. Follow-up in 3 months.',
-    flag: true,
-  },
-  {
-    id: 3, testName: 'Thyroid Function (TSH)', date: 'Dec 5, 2024', doctor: 'Dr. James Smith', status: 'reviewed',
-    results: [
-      { name: 'TSH', value: '2.1', unit: 'mIU/L', range: '0.4–4.0', normal: true },
-      { name: 'Free T4', value: '1.2', unit: 'ng/dL', range: '0.8–1.8', normal: true },
-    ],
-    notes: 'Thyroid function normal.',
-    flag: false,
-  },
-];
+import { labResultsService } from '../../services/labResultsService';
 
 const statusConfig: Record<string, { label: string; color: string }> = {
   reviewed: { label: 'Reviewed', color: 'bg-secondary-100 text-secondary-700 dark:bg-secondary-900/40 dark:text-secondary-300' },
   completed: { label: 'Ready', color: 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300' },
   pending: { label: 'Pending', color: 'bg-accent-100 text-accent-700 dark:bg-accent-900/40 dark:text-accent-300' },
+  abnormal: { label: 'Abnormal', color: 'bg-error-100 text-error-700 dark:bg-error-900/40 dark:text-error-300' },
 };
 
 export const LabResultsPage: React.FC = () => {
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'flagged'>('all');
+  const [labResults, setLabResults] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchLabResults();
+  }, []);
+
+  const fetchLabResults = async () => {
+    try {
+      setLoading(true);
+      const results = await labResultsService.getLabResults();
+      
+      // Transform the API data to match the UI format
+      const transformedResults = results.map(result => ({
+        id: result.id,
+        testName: result.testName,
+        date: new Date(result.completedAt || result.createdAt).toLocaleDateString('en-US', { 
+          month: 'short', 
+          day: 'numeric', 
+          year: 'numeric' 
+        }),
+        doctor: `Dr. ${result.orderedByDoctor?.firstName || 'Unknown'} ${result.orderedByDoctor?.lastName || ''}`.trim(),
+        status: result.status.toLowerCase(),
+        flag: result.flag,
+        notes: result.notes || '',
+        // For now, create a simple result structure
+        // In a real app, this would come from a separate results table
+        results: [{
+          name: result.testName,
+          value: result.result,
+          unit: result.unit || '',
+          range: result.referenceRange || 'N/A',
+          normal: !result.flag
+        }]
+      }));
+
+      setLabResults(transformedResults);
+    } catch (error) {
+      console.error('Error fetching lab results:', error);
+      setLabResults([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const filtered = filter === 'flagged' ? labResults.filter(r => r.flag) : labResults;
+
+  if (loading) {
+    return (
+      <div className="space-y-6 animate-fade-in">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">Lab Results</h1>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">Loading your medical test results...</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-4">
+          {[1, 2, 3].map(i => (
+            <div key={i} className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-4 shadow-elevation-1 animate-pulse">
+              <div className="w-10 h-10 rounded-xl bg-neutral-200 dark:bg-neutral-700 mb-3"></div>
+              <div className="h-6 bg-neutral-200 dark:bg-neutral-700 rounded mb-2"></div>
+              <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-2/3"></div>
+            </div>
+          ))}
+        </div>
+        <div className="space-y-3">
+          {[1, 2, 3].map(i => (
+            <div key={i} className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-5 shadow-elevation-1 animate-pulse">
+              <div className="flex items-center gap-4">
+                <div className="w-11 h-11 rounded-2xl bg-neutral-200 dark:bg-neutral-700"></div>
+                <div className="flex-1">
+                  <div className="h-4 bg-neutral-200 dark:bg-neutral-700 rounded mb-2"></div>
+                  <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-1/2"></div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -130,7 +176,7 @@ export const LabResultsPage: React.FC = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-neutral-50 dark:divide-neutral-800">
-                          {result.results.map((r, j) => (
+                          {result.results.map((r: any, j: number) => (
                             <tr key={j} className={`${!r.normal ? 'bg-accent-50/50 dark:bg-accent-950/10' : ''}`}>
                               <td className="py-2.5 font-medium text-neutral-800 dark:text-neutral-100">{r.name}</td>
                               <td className={`py-2.5 text-right font-bold font-mono ${r.normal ? 'text-neutral-800 dark:text-neutral-100' : 'text-accent-600 dark:text-accent-400'}`}>{r.value}</td>

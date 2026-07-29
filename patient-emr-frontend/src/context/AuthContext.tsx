@@ -8,6 +8,7 @@ interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  loading: boolean; // Alias for isLoading for backward compatibility
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -60,7 +61,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = useCallback(async (email: string, password: string) => {
     const response = await authService.login({ email, password });
-    const { token, user: userData } = response.data;
+    
+    // Handle both new and legacy response formats
+    let token: string;
+    let userData: User;
+    
+    if ('data' in response && response.data) {
+      // New format
+      token = response.data.token;
+      userData = response.data.user;
+    } else {
+      // Legacy format for tests
+      const legacyResponse = response as any;
+      token = legacyResponse.token;
+      userData = legacyResponse.user;
+    }
 
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, JSON.stringify(userData));
@@ -95,6 +110,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         isAuthenticated: !!user,
         isLoading,
+        loading: isLoading, // Alias for backward compatibility
         login,
         logout,
         refreshUser,

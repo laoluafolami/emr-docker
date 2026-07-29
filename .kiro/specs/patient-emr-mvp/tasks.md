@@ -36,7 +36,7 @@ This implementation plan breaks down the Patient EMR System MVP into discrete, m
   - Document project structure in README
   - _Requirements: 20.1_
 
-- [ ] 1.5 Set up testing infrastructure
+- [x] 1.5 Set up testing infrastructure
   - Install Jest and React Testing Library for frontend
   - Install Jest for backend
   - Install fast-check for property-based testing
@@ -344,7 +344,7 @@ This implementation plan breaks down the Patient EMR System MVP into discrete, m
   - **Property 27: Message Read/Unread State Management**
   - **Validates: Requirements 5.4**
 
-- [ ] 6.10 Implement health summary widget
+- [x] 6.10 Implement health summary widget
   - Create GET /api/vitals/latest endpoint
   - Display last recorded vitals (temperature, BP, HR, RR)
   - Show last updated timestamp
@@ -384,7 +384,7 @@ This implementation plan breaks down the Patient EMR System MVP into discrete, m
   - **Property 29: Patient Search and Filter**
   - **Validates: Requirements 8.4**
 
-- [ ] 7.4 Implement appointment schedule view
+- [x] 7.4 Implement appointment schedule view
   - Create GET /api/appointments/doctor endpoint
   - Build calendar or timeline view
   - Highlight today's appointments
@@ -597,7 +597,7 @@ This implementation plan breaks down the Patient EMR System MVP into discrete, m
 
 ## Phase 11: Testing & Quality Assurance
 
-- [ ] 11.1 Run full test suite and verify coverage
+- [x] 11.1 Run full test suite and verify coverage
   - Run all unit tests
   - Run all property-based tests
   - Verify test coverage > 80%

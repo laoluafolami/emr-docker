@@ -1,0 +1,22 @@
+# Development overrides
+# This file is automatically loaded by docker-compose for local development
+
+services:
+  database:
+    ports:
+      - "5432:5432"  # Expose database port for development tools
+      
+  backend:
+    volumes:
+      - ./patient-emr-backend:/app
+      - /app/node_modules
+    environment:
+      NODE_ENV: development
+    ports:
+      - "3001:3001"  # Expose backend port for direct access
+      
+  frontend:
+    volumes:
+      - ./patient-emr-frontend/src:/app/src
+    ports:
+      - "3002:3000"  # Expose frontend port for direct access

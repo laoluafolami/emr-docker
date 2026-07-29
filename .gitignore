@@ -30,6 +30,7 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+.kiro
 
 # Prisma
 patient-emr-backend/node_modules/

@@ -2,16 +2,23 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { StatCard } from '../../components/dashboard/StatCard';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
-import apiClient from '../../services/apiClient';
+import { patientsService } from '../../services/patientsService';
+import { vitalsService } from '../../services/vitalsService';
 
-interface PatientOption { id: string; name: string; room: string; }
+interface PatientOption { 
+  id: string; 
+  name: string; 
+  room: string; 
+}
 
-const recentEntries = [
-  { id: 1, patient: 'John Doe', type: 'Vitals', time: '10:30 AM', notes: 'BP: 130/85, HR: 78, Temp: 36.8°C', status: 'normal' },
-  { id: 2, patient: 'Mary Johnson', type: 'Record', time: '09:45 AM', notes: 'Chief complaint: Fatigue, dizziness', status: 'flagged' },
-  { id: 3, patient: 'Robert Chen', type: 'Vitals', time: '09:00 AM', notes: 'BP: 145/92, HR: 88, Temp: 37.1°C', status: 'elevated' },
-  { id: 4, patient: 'Sarah Williams', type: 'Vitals', time: '08:30 AM', notes: 'BP: 118/76, HR: 72, Temp: 36.5°C', status: 'normal' },
-];
+interface VitalsEntry {
+  id: string;
+  patient: string;
+  type: string;
+  time: string;
+  notes: string;
+  status: string;
+}
 
 const statusColors: Record<string, string> = {
   normal: 'bg-secondary-100 text-secondary-700 dark:bg-secondary-900/40 dark:text-secondary-300',
@@ -26,31 +33,137 @@ export const NurseDashboard: React.FC = () => {
   const [vitals, setVitals] = useState({ temp: '', systolic: '', diastolic: '', heartRate: '', respRate: '', o2sat: '' });
   const [submitted, setSubmitted] = useState(false);
   const [patients, setPatients] = useState<PatientOption[]>([]);
+  const [recentEntries, setRecentEntries] = useState<VitalsEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    apiClient.get('/patients?limit=100')
-      .then(res => {
-        const list = res.data?.data?.patients || [];
-        setPatients(list.map((p: any) => ({
-          id: p.id,
-          name: `${p.firstName} ${p.lastName}`,
-          room: 'OPD',
-        })));
-      })
-      .catch(() => {
-        setPatients([
-          { id: '1', name: 'John Doe', room: 'OPD-1' },
-          { id: '2', name: 'Mary Johnson', room: 'OPD-2' },
-        ]);
-      });
+    fetchDashboardData();
   }, []);
 
-  const handleVitalsSubmit = (e: React.FormEvent) => {
+  const fetchDashboardData = async () => {
+    try {
+      setLoading(true);
+      
+      // Fetch all dashboard data in parallel
+      const [
+        patientsData,
+        vitalsData
+      ] = await Promise.all([
+        patientsService.getPatients().catch(() => []),
+        vitalsService.getVitals({ limit: 10 }).catch(() => [])
+      ]);
+
+      // Transform patients data
+      const transformedPatients = patientsData.map(patient => ({
+        id: patient.id,
+        name: `${patient.firstName} ${patient.lastName}`,
+        room: 'OPD', // Default room assignment
+      }));
+
+      // Transform vitals data
+      const transformedVitals = vitalsData.map(vital => ({
+        id: vital.id,
+        patient: vital.patient ? `${vital.patient.firstName} ${vital.patient.lastName}` : 'Unknown Patient',
+        type: 'Vitals',
+        time: new Date(vital.recordedAt).toLocaleTimeString('en-US', { 
+          hour: '2-digit', 
+          minute: '2-digit' 
+        }),
+        notes: formatVitalsNotes(vital),
+        status: getVitalsStatus(vital)
+      }));
+
+      setPatients(transformedPatients);
+      setRecentEntries(transformedVitals);
+    } catch (error) {
+      console.error('Error fetching dashboard data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const formatVitalsNotes = (vital: any): string => {
+    const parts = [];
+    if (vital.systolicBP && vital.diastolicBP) {
+      parts.push(`BP: ${vital.systolicBP}/${vital.diastolicBP}`);
+    }
+    if (vital.heartRate) {
+      parts.push(`HR: ${vital.heartRate}`);
+    }
+    if (vital.temperature) {
+      parts.push(`Temp: ${vital.temperature}°C`);
+    }
+    if (vital.oxygenSaturation) {
+      parts.push(`O2: ${vital.oxygenSaturation}%`);
+    }
+    return parts.join(', ') || 'Vitals recorded';
+  };
+
+  const getVitalsStatus = (vital: any): string => {
+    // Simple status determination based on vital signs
+    if (vital.systolicBP > 140 || vital.diastolicBP > 90 || vital.temperature > 37.5) {
+      return 'elevated';
+    }
+    if (vital.heartRate > 100 || vital.heartRate < 60) {
+      return 'flagged';
+    }
+    return 'normal';
+  };
+
+  const handleVitalsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPatient) return;
-    setSubmitted(true);
-    setTimeout(() => { setSubmitted(false); setVitals({ temp: '', systolic: '', diastolic: '', heartRate: '', respRate: '', o2sat: '' }); setSelectedPatient(''); }, 3000);
+    
+    setSubmitting(true);
+    try {
+      const selectedPatientData = patients.find(p => p.name === selectedPatient);
+      if (!selectedPatientData) {
+        throw new Error('Patient not found');
+      }
+
+      await vitalsService.recordVitals({
+        patientId: selectedPatientData.id,
+        temperature: vitals.temp ? parseFloat(vitals.temp) : undefined,
+        systolicBP: vitals.systolic ? parseInt(vitals.systolic) : undefined,
+        diastolicBP: vitals.diastolic ? parseInt(vitals.diastolic) : undefined,
+        heartRate: vitals.heartRate ? parseInt(vitals.heartRate) : undefined,
+        respiratoryRate: vitals.respRate ? parseInt(vitals.respRate) : undefined,
+        oxygenSaturation: vitals.o2sat ? parseFloat(vitals.o2sat) : undefined,
+      });
+
+      setSubmitted(true);
+      setTimeout(() => { 
+        setSubmitted(false); 
+        setVitals({ temp: '', systolic: '', diastolic: '', heartRate: '', respRate: '', o2sat: '' }); 
+        setSelectedPatient(''); 
+        fetchDashboardData(); // Refresh data
+      }, 3000);
+    } catch (error) {
+      console.error('Error recording vitals:', error);
+      alert('Failed to record vitals. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  if (loading) {
+    return (
+      <div className="space-y-6 animate-fade-in">
+        {/* Loading skeleton */}
+        <div className="h-32 bg-gradient-to-r from-emerald-500 to-teal-400 rounded-2xl animate-pulse"></div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map(i => (
+            <div key={i} className="h-24 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+          ))}
+        </div>
+        <div className="grid lg:grid-cols-2 gap-6">
+          <div className="h-64 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+          <div className="h-64 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -65,21 +178,21 @@ export const NurseDashboard: React.FC = () => {
         <div className="relative mt-4 flex flex-wrap gap-3">
           <div className="flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2">
             <span className="text-sm">📊</span>
-            <span className="text-xs font-medium">4 vitals recorded</span>
+            <span className="text-xs font-medium">{recentEntries.length} vitals recorded</span>
           </div>
           <div className="flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2">
             <span className="text-sm">⚠️</span>
-            <span className="text-xs font-medium">1 flagged entry</span>
+            <span className="text-xs font-medium">{recentEntries.filter(e => e.status === 'flagged').length} flagged entry</span>
           </div>
         </div>
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="Patients Today" value="4" subtitle="All assigned" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} gradient="from-emerald-500 to-teal-400" />
-        <StatCard title="Vitals Recorded" value="4" subtitle="Today" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>} gradient="from-blue-500 to-cyan-400" />
-        <StatCard title="Records Entered" value="2" subtitle="Today" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>} gradient="from-purple-500 to-indigo-400" />
-        <StatCard title="Flagged" value="1" subtitle="Needs attention" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>} gradient="from-accent-500 to-red-400" />
+        <StatCard title="Patients Today" value={patients.length.toString()} subtitle="All assigned" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} gradient="from-emerald-500 to-teal-400" />
+        <StatCard title="Vitals Recorded" value={recentEntries.length.toString()} subtitle="Today" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>} gradient="from-blue-500 to-cyan-400" />
+        <StatCard title="Records Entered" value={recentEntries.filter(e => e.type === 'Record').length.toString()} subtitle="Today" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>} gradient="from-purple-500 to-indigo-400" />
+        <StatCard title="Flagged" value={recentEntries.filter(e => e.status === 'flagged').length.toString()} subtitle="Needs attention" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>} gradient="from-accent-500 to-red-400" />
       </div>
 
       <div className="grid lg:grid-cols-2 gap-6">
@@ -140,10 +253,10 @@ export const NurseDashboard: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={!selectedPatient}
+                disabled={!selectedPatient || submitting}
                 className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-600 hover:to-teal-500 shadow-elevation-2 hover:shadow-elevation-3 transition-all duration-300 hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
               >
-                Save Vital Signs
+                {submitting ? 'Saving...' : 'Save Vital Signs'}
               </button>
             </form>
           )}

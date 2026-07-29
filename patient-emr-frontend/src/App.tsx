@@ -6,7 +6,7 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 
 // Landing page
-import LandingPage from './pages/landing/LandingPage';
+import { LandingPage } from './pages/landing/LandingPage';
 
 // Auth pages
 import LoginPage from './pages/auth/LoginPage';

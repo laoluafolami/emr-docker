@@ -4,10 +4,12 @@ import { authenticate, medicalStaff } from '../middleware/auth';
 import { logActivity } from '../middleware/activityLogger';
 
 const router = Router();
-router.use(authenticate, medicalStaff);
 
-// POST /api/vitals — record vital signs
-router.post('/', async (req: Request, res: Response, next: NextFunction) => {
+// Apply authentication to all routes
+router.use(authenticate);
+
+// POST /api/vitals — record vital signs (medical staff only)
+router.post('/', medicalStaff, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { patientId, temperature, systolicBP, diastolicBP, heartRate, respiratoryRate, oxygenSaturation, weight, height, notes } = req.body;
 
@@ -56,8 +58,64 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
-// GET /api/vitals?patientId=xxx — get vitals for a patient
-router.get('/', async (req: Request, res: Response, next: NextFunction) => {
+// GET /api/vitals/latest — get latest vitals for authenticated patient
+router.get('/latest', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    // For patients, get their own vitals; for medical staff, require patientId
+    let patientProfileId: string | undefined;
+
+    if (req.user!.role === 'PATIENT') {
+      const patient = await prisma.user.findUnique({
+        where: { id: req.user!.userId },
+        include: { patientProfile: true },
+      });
+      if (!patient?.patientProfile) {
+        res.status(404).json({ success: false, message: 'Patient profile not found.' });
+        return;
+      }
+      patientProfileId = patient.patientProfile.id;
+    } else {
+      // For medical staff, require patientId parameter
+      const { patientId } = req.query;
+      if (!patientId) {
+        res.status(400).json({ success: false, message: 'Patient ID is required for medical staff.' });
+        return;
+      }
+      const patient = await prisma.user.findUnique({
+        where: { id: patientId as string },
+        include: { patientProfile: true },
+      });
+      if (!patient?.patientProfile) {
+        res.status(404).json({ success: false, message: 'Patient not found.' });
+        return;
+      }
+      patientProfileId = patient.patientProfile.id;
+    }
+
+    const latestVitals = await prisma.vitalSign.findFirst({
+      where: { patientProfileId },
+      orderBy: { recordedAt: 'desc' },
+      include: {
+        nurseProfile: {
+          include: { user: { select: { firstName: true, lastName: true } } },
+        },
+      },
+    });
+
+    res.json({ 
+      success: true, 
+      data: { 
+        vitals: latestVitals,
+        hasVitals: !!latestVitals 
+      } 
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/vitals?patientId=xxx — get vitals for a patient (medical staff only)
+router.get('/', medicalStaff, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { patientId } = req.query;
 

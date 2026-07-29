@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 interface ProtectedRouteProps {
   children: React.ReactNode;
   allowedRoles?: Array<'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN'>;
+  requiredRole?: 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN';
 }
 
 // Full-screen loading spinner
@@ -21,7 +22,11 @@ const LoadingScreen = () => (
   </div>
 );
 
-export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles }) => {
+export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ 
+  children, 
+  allowedRoles, 
+  requiredRole 
+}) => {
   const { isAuthenticated, isLoading, user } = useAuth();
   const location = useLocation();
 
@@ -33,7 +38,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowe
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (allowedRoles && user && !allowedRoles.includes(user.role)) {
+  // Check role requirements
+  const rolesToCheck = requiredRole ? [requiredRole] : allowedRoles;
+  
+  if (rolesToCheck && user && !rolesToCheck.includes(user.role)) {
     // Redirect to their correct dashboard
     const roleRoutes: Record<string, string> = {
       PATIENT: '/patient/dashboard',

@@ -1,22 +1,99 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { EmptyState } from '../../components/dashboard/EmptyState';
-
-const messages = [
-  { id: 1, from: 'Dr. James Smith', avatar: '👨‍⚕️', subject: 'Blood Work Results', preview: 'Your recent blood work results look good. Please continue your current medications and schedule a follow-up in 3 months.', content: 'Dear Patient,\n\nYour recent blood work results look good. All values are within normal range. Please continue your current medications as prescribed.\n\nI recommend scheduling a follow-up appointment in 3 months to monitor your progress. In the meantime, maintain a healthy diet and regular exercise.\n\nBest regards,\nDr. James Smith', time: '2h ago', date: 'Dec 15, 2024', unread: true },
-  { id: 2, from: 'Dr. Sarah Lee', avatar: '👩‍⚕️', subject: 'Medication Reminder', preview: 'Reminder: Please take your Atorvastatin medication at bedtime as prescribed. Avoid grapefruit juice.', content: 'Dear Patient,\n\nThis is a reminder to take your Atorvastatin 20mg medication at bedtime as prescribed.\n\nImportant: Please avoid grapefruit juice as it can interfere with this medication. If you experience any muscle pain or weakness, contact us immediately.\n\nBest regards,\nDr. Sarah Lee', time: '1d ago', date: 'Dec 14, 2024', unread: false },
-  { id: 3, from: 'Dr. James Smith', avatar: '👨‍⚕️', subject: 'Appointment Confirmation', preview: 'Your appointment for December 17th at 2:30 PM has been confirmed. Please arrive 10 minutes early.', content: 'Dear Patient,\n\nYour appointment for December 17th at 2:30 PM has been confirmed.\n\nPlease arrive 10 minutes early to complete any necessary paperwork. Bring your current medication list and insurance card.\n\nIf you need to reschedule, please contact us at least 24 hours in advance.\n\nBest regards,\nDr. James Smith', time: '2d ago', date: 'Dec 13, 2024', unread: false },
-];
+import { messagesService } from '../../services/messagesService';
 
 export const MessagesPage: React.FC = () => {
-  const [selectedMessage, setSelectedMessage] = useState<typeof messages[0] | null>(null);
-  const [readIds, setReadIds] = useState<Set<number>>(new Set([2, 3]));
+  const [selectedMessage, setSelectedMessage] = useState<any | null>(null);
+  const [messages, setMessages] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const handleSelect = (msg: typeof messages[0]) => {
-    setSelectedMessage(msg);
-    setReadIds(prev => new Set([...prev, msg.id]));
+  useEffect(() => {
+    fetchMessages();
+  }, []);
+
+  const fetchMessages = async () => {
+    try {
+      setLoading(true);
+      const messagesData = await messagesService.getMessages();
+      
+      // Transform messages data
+      const transformedMessages = messagesData.map(msg => ({
+        id: msg.id,
+        from: `Dr. ${msg.sender?.firstName || 'Unknown'} ${msg.sender?.lastName || ''}`.trim(),
+        avatar: getDoctorAvatar(msg.sender?.firstName || 'Doctor'),
+        subject: msg.subject,
+        preview: msg.content.substring(0, 100) + (msg.content.length > 100 ? '...' : ''),
+        content: msg.content,
+        time: formatMessageTime(msg.createdAt),
+        date: new Date(msg.createdAt).toLocaleDateString('en-US', { 
+          month: 'short', 
+          day: 'numeric', 
+          year: 'numeric' 
+        }),
+        unread: !msg.isRead
+      }));
+
+      setMessages(transformedMessages);
+    } catch (error) {
+      console.error('Error fetching messages:', error);
+      setMessages([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const unreadCount = messages.filter(m => !readIds.has(m.id)).length;
+  const handleSelect = async (msg: any) => {
+    setSelectedMessage(msg);
+    
+    // Mark as read if unread
+    if (msg.unread) {
+      try {
+        await messagesService.markAsRead(msg.id);
+        // Update local state
+        setMessages(prev => prev.map(m => 
+          m.id === msg.id ? { ...m, unread: false } : m
+        ));
+      } catch (error) {
+        console.error('Error marking message as read:', error);
+      }
+    }
+  };
+
+  const formatMessageTime = (dateString: string): string => {
+    const date = new Date(dateString);
+    const now = new Date();
+    const diffInHours = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60));
+    
+    if (diffInHours < 1) return 'Just now';
+    if (diffInHours < 24) return `${diffInHours}h ago`;
+    
+    const diffInDays = Math.floor(diffInHours / 24);
+    if (diffInDays < 7) return `${diffInDays}d ago`;
+    
+    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  };
+
+  const getDoctorAvatar = (firstName: string): string => {
+    const avatars = ['👨‍⚕️', '👩‍⚕️'];
+    return avatars[firstName.charCodeAt(0) % 2];
+  };
+
+  const unreadCount = messages.filter(m => m.unread).length;
+
+  if (loading) {
+    return (
+      <div className="space-y-6 animate-fade-in">
+        <div>
+          <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">Messages</h1>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">Loading messages...</p>
+        </div>
+        <div className="grid lg:grid-cols-5 gap-4 h-[calc(100vh-280px)] min-h-[400px]">
+          <div className="lg:col-span-2 bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 animate-pulse"></div>
+          <div className="lg:col-span-3 bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 animate-pulse"></div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -39,7 +116,7 @@ export const MessagesPage: React.FC = () => {
               <div className="p-8"><EmptyState icon="💬" title="No messages" description="You have no messages from your care team." /></div>
             ) : (
               messages.map(msg => {
-                const isUnread = !readIds.has(msg.id);
+                const isUnread = msg.unread;
                 const isSelected = selectedMessage?.id === msg.id;
                 return (
                   <button key={msg.id} onClick={() => handleSelect(msg)}
@@ -77,7 +154,7 @@ export const MessagesPage: React.FC = () => {
               </div>
               <div className="flex-1 overflow-y-auto p-5">
                 <div className="prose prose-sm dark:prose-invert max-w-none">
-                  {selectedMessage.content.split('\n').map((line, i) => (
+                  {selectedMessage.content.split('\n').map((line: string, i: number) => (
                     <p key={i} className={`text-sm text-neutral-700 dark:text-neutral-300 ${line === '' ? 'mb-3' : 'mb-1'}`}>{line || '\u00A0'}</p>
                   ))}
                 </div>

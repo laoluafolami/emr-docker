@@ -1,23 +1,27 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { StatCard } from '../../components/dashboard/StatCard';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
+import { usersService } from '../../services/usersService';
+import { activityService } from '../../services/activityService';
 
-const users = [
-  { id: 1, name: 'Dr. James Smith', email: 'dr.smith@emr.health', role: 'DOCTOR', status: 'ACTIVE', created: 'Dec 1, 2024' },
-  { id: 2, name: 'Sarah Johnson', email: 'nurse.johnson@emr.health', role: 'NURSE', status: 'ACTIVE', created: 'Dec 1, 2024' },
-  { id: 3, name: 'John Doe', email: 'patient.doe@example.com', role: 'PATIENT', status: 'ACTIVE', created: 'Dec 5, 2024' },
-  { id: 4, name: 'Mary Williams', email: 'mary.w@example.com', role: 'PATIENT', status: 'INACTIVE', created: 'Dec 8, 2024' },
-];
+interface DashboardUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  created: string;
+}
 
-const activityLog = [
-  { id: 1, user: 'Dr. James Smith', action: 'LOGIN_SUCCESS', resource: 'auth', time: '2 min ago', icon: '🔐' },
-  { id: 2, user: 'Sarah Johnson', action: 'VITALS_RECORDED', resource: 'vitals', time: '15 min ago', icon: '📊' },
-  { id: 3, user: 'Dr. James Smith', action: 'LAB_RESULT_UPLOADED', resource: 'lab_results', time: '1h ago', icon: '🔬' },
-  { id: 4, user: 'John Doe', action: 'APPOINTMENT_BOOKED', resource: 'appointments', time: '2h ago', icon: '📅' },
-  { id: 5, user: 'System', action: 'BACKUP_COMPLETED', resource: 'system', time: '3h ago', icon: '💾' },
-  { id: 6, user: 'Mary Williams', action: 'LOGIN_FAILED', resource: 'auth', time: '4h ago', icon: '⚠️' },
-];
+interface DashboardActivity {
+  id: string;
+  user: string;
+  action: string;
+  resource: string;
+  time: string;
+  icon: string;
+}
 
 const roleColors: Record<string, string> = {
   DOCTOR: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300',
@@ -37,16 +41,139 @@ export const AdminDashboard: React.FC = () => {
   const [newUser, setNewUser] = useState({ firstName: '', lastName: '', email: '', role: 'PATIENT' });
   const [creating, setCreating] = useState(false);
   const [createSuccess, setCreateSuccess] = useState(false);
+  const [users, setUsers] = useState<DashboardUser[]>([]);
+  const [activityLog, setActivityLog] = useState<DashboardActivity[]>([]);
+  const [systemStats, setSystemStats] = useState<any>({});
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, []);
+
+  const fetchDashboardData = async () => {
+    try {
+      setLoading(true);
+      
+      // Fetch all dashboard data in parallel
+      const [
+        usersData,
+        activityData,
+        statsData
+      ] = await Promise.all([
+        usersService.getUsers({ limit: 10 }).catch(() => ({ users: [], total: 0 })),
+        activityService.getRecentActivity(6).catch(() => []),
+        activityService.getSystemStats().catch(() => ({}))
+      ]);
+
+      // Transform users data
+      const transformedUsers = usersData.users.map(u => ({
+        id: u.id,
+        name: `${u.firstName} ${u.lastName}`,
+        email: u.email,
+        role: u.role,
+        status: u.status,
+        created: new Date(u.createdAt).toLocaleDateString('en-US', { 
+          month: 'short', 
+          day: 'numeric', 
+          year: 'numeric' 
+        })
+      }));
+
+      // Transform activity data
+      const transformedActivity = activityData.map(activity => ({
+        id: activity.id,
+        user: activity.user ? `${activity.user.firstName} ${activity.user.lastName}` : 'System',
+        action: activity.action,
+        resource: activity.resource,
+        time: formatActivityTime(activity.timestamp),
+        icon: getActivityIcon(activity.action)
+      }));
+
+      setUsers(transformedUsers);
+      setActivityLog(transformedActivity);
+      setSystemStats(statsData);
+    } catch (error) {
+      console.error('Error fetching dashboard data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const formatActivityTime = (timestamp: string): string => {
+    const date = new Date(timestamp);
+    const now = new Date();
+    const diffInMinutes = Math.floor((now.getTime() - date.getTime()) / (1000 * 60));
+    
+    if (diffInMinutes < 1) return 'Just now';
+    if (diffInMinutes < 60) return `${diffInMinutes} min ago`;
+    
+    const diffInHours = Math.floor(diffInMinutes / 60);
+    if (diffInHours < 24) return `${diffInHours}h ago`;
+    
+    const diffInDays = Math.floor(diffInHours / 24);
+    return `${diffInDays}d ago`;
+  };
+
+  const getActivityIcon = (action: string): string => {
+    const iconMap: Record<string, string> = {
+      'LOGIN_SUCCESS': '🔐',
+      'LOGIN_FAILED': '⚠️',
+      'VITALS_RECORDED': '📊',
+      'LAB_RESULT_UPLOADED': '🔬',
+      'APPOINTMENT_BOOKED': '📅',
+      'APPOINTMENT_CANCELLED': '❌',
+      'PRESCRIPTION_CREATED': '💊',
+      'MESSAGE_SENT': '💬',
+      'USER_CREATED': '👤',
+      'USER_UPDATED': '✏️',
+      'BACKUP_COMPLETED': '💾',
+      'SYSTEM_ERROR': '🚨'
+    };
+    return iconMap[action] || '📝';
+  };
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreating(true);
-    // Simulate API call
-    await new Promise(r => setTimeout(r, 1500));
-    setCreating(false);
-    setCreateSuccess(true);
-    setTimeout(() => { setCreateSuccess(false); setShowCreateModal(false); setNewUser({ firstName: '', lastName: '', email: '', role: 'PATIENT' }); }, 2500);
+    try {
+      await usersService.createUser({
+        firstName: newUser.firstName,
+        lastName: newUser.lastName,
+        email: newUser.email,
+        role: newUser.role as any
+      });
+      setCreateSuccess(true);
+      setTimeout(() => { 
+        setCreateSuccess(false); 
+        setShowCreateModal(false); 
+        setNewUser({ firstName: '', lastName: '', email: '', role: 'PATIENT' }); 
+        fetchDashboardData(); // Refresh data
+      }, 2500);
+    } catch (error) {
+      console.error('Error creating user:', error);
+      alert('Failed to create user. Please try again.');
+    } finally {
+      setCreating(false);
+    }
   };
+
+  if (loading) {
+    return (
+      <div className="space-y-6 animate-fade-in">
+        {/* Loading skeleton */}
+        <div className="h-32 bg-gradient-to-r from-orange-500 to-amber-400 rounded-2xl animate-pulse"></div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map(i => (
+            <div key={i} className="h-24 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+          ))}
+        </div>
+        <div className="grid lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 h-64 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+          <div className="h-64 bg-neutral-200 dark:bg-neutral-800 rounded-2xl animate-pulse"></div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -61,7 +188,7 @@ export const AdminDashboard: React.FC = () => {
         <div className="relative mt-4 flex flex-wrap gap-3">
           <div className="flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2">
             <span className="text-sm">👤</span>
-            <span className="text-xs font-medium">4 total users</span>
+            <span className="text-xs font-medium">{systemStats.totalUsers || users.length} total users</span>
           </div>
           <div className="flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2">
             <span className="text-sm">💚</span>
@@ -69,17 +196,17 @@ export const AdminDashboard: React.FC = () => {
           </div>
           <div className="flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2">
             <span className="text-sm">📈</span>
-            <span className="text-xs font-medium">6 events today</span>
+            <span className="text-xs font-medium">{activityLog.length} events today</span>
           </div>
         </div>
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="Total Users" value="4" subtitle="3 active" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} gradient="from-orange-500 to-amber-400" />
+        <StatCard title="Total Users" value={(systemStats.totalUsers || users.length).toString()} subtitle={`${systemStats.activeUsers || users.filter(u => u.status === 'ACTIVE').length} active`} icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} gradient="from-orange-500 to-amber-400" />
         <StatCard title="System Health" value="99.9%" subtitle="All services up" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>} gradient="from-secondary-500 to-green-400" />
-        <StatCard title="Activity Logs" value="6" subtitle="Today's events" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" /></svg>} gradient="from-blue-500 to-cyan-400" />
-        <StatCard title="Failed Logins" value="1" subtitle="Last 24 hours" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>} gradient="from-accent-500 to-red-400" />
+        <StatCard title="Activity Logs" value={activityLog.length.toString()} subtitle="Today's events" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" /></svg>} gradient="from-blue-500 to-cyan-400" />
+        <StatCard title="Failed Logins" value={(systemStats.failedLogins || 1).toString()} subtitle="Last 24 hours" icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>} gradient="from-accent-500 to-red-400" />
       </div>
 
       {/* Main grid */}

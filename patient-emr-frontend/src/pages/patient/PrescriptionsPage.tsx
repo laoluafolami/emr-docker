@@ -1,16 +1,73 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { EmptyState } from '../../components/dashboard/EmptyState';
-
-const prescriptions = [
-  { id: 1, medication: 'Metformin 500mg', doctor: 'Dr. James Smith', frequency: 'Twice daily (morning & evening)', startDate: 'Nov 1, 2024', endDate: 'Feb 1, 2025', refills: 2, daysLeft: 14, isActive: true, instructions: 'Take with food to reduce stomach upset. Do not crush or chew tablets.', condition: 'Type 2 Diabetes' },
-  { id: 2, medication: 'Lisinopril 10mg', doctor: 'Dr. Sarah Lee', frequency: 'Once daily (morning)', startDate: 'Oct 15, 2024', endDate: 'Apr 15, 2025', refills: 5, daysLeft: 28, isActive: true, instructions: 'Take at the same time each day. Monitor blood pressure regularly.', condition: 'Hypertension' },
-  { id: 3, medication: 'Atorvastatin 20mg', doctor: 'Dr. Sarah Lee', frequency: 'Once daily (bedtime)', startDate: 'Dec 1, 2024', endDate: 'Jun 1, 2025', refills: 3, daysLeft: 7, isActive: true, instructions: 'Take at bedtime. Avoid grapefruit juice. Report any muscle pain.', condition: 'High Cholesterol' },
-  { id: 4, medication: 'Amoxicillin 500mg', doctor: 'Dr. James Smith', frequency: 'Three times daily', startDate: 'Nov 10, 2024', endDate: 'Nov 20, 2024', refills: 0, daysLeft: 0, isActive: false, instructions: 'Complete the full course even if feeling better.', condition: 'Bacterial Infection' },
-];
+import { prescriptionsService } from '../../services/prescriptionsService';
 
 export const PrescriptionsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'active' | 'past'>('active');
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [prescriptions, setPrescriptions] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchPrescriptions();
+  }, []);
+
+  const fetchPrescriptions = async () => {
+    try {
+      setLoading(true);
+      const results = await prescriptionsService.getPrescriptions();
+      
+      // Transform the API data to match the UI format
+      const transformedPrescriptions = results.map(prescription => ({
+        id: prescription.id,
+        medication: `${prescription.medicationName} ${prescription.dosage}`,
+        doctor: `Dr. ${prescription.doctor?.firstName || 'Unknown'} ${prescription.doctor?.lastName || ''}`.trim(),
+        frequency: prescription.frequency,
+        startDate: new Date(prescription.prescribedAt).toLocaleDateString('en-US', { 
+          month: 'short', 
+          day: 'numeric', 
+          year: 'numeric' 
+        }),
+        endDate: prescription.expiresAt ? new Date(prescription.expiresAt).toLocaleDateString('en-US', { 
+          month: 'short', 
+          day: 'numeric', 
+          year: 'numeric' 
+        }) : 'Ongoing',
+        refills: prescription.refillsRemaining,
+        daysLeft: calculateDaysLeft(prescription.expiresAt),
+        isActive: prescription.status === 'ACTIVE',
+        instructions: prescription.instructions || 'Take as directed by your doctor.',
+        condition: prescription.doctor?.doctorProfile?.specialization || 'General Care'
+      }));
+
+      setPrescriptions(transformedPrescriptions);
+    } catch (error) {
+      console.error('Error fetching prescriptions:', error);
+      setPrescriptions([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const calculateDaysLeft = (expiresAt?: string): number => {
+    if (!expiresAt) return 30; // Default if no expiry date
+    const expiry = new Date(expiresAt);
+    const now = new Date();
+    const diffInDays = Math.ceil((expiry.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+    return Math.max(0, diffInDays);
+  };
+
+  const handleRequestRefill = async (prescriptionId: string) => {
+    try {
+      await prescriptionsService.requestRefill(prescriptionId);
+      // Refresh the prescriptions list
+      fetchPrescriptions();
+      alert('Refill request submitted successfully!');
+    } catch (error) {
+      console.error('Error requesting refill:', error);
+      alert('Failed to request refill. Please try again.');
+    }
+  };
 
   const active = prescriptions.filter(p => p.isActive);
   const past = prescriptions.filter(p => !p.isActive);
@@ -21,6 +78,28 @@ export const PrescriptionsPage: React.FC = () => {
     if (days <= 14) return 'text-accent-600 dark:text-accent-400';
     return 'text-secondary-600 dark:text-secondary-400';
   };
+
+  if (loading) {
+    return (
+      <div className="space-y-6 animate-fade-in">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">Prescriptions</h1>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">Loading your medication history...</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-4">
+          {[1, 2, 3].map(i => (
+            <div key={i} className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-4 shadow-elevation-1 animate-pulse">
+              <div className="w-10 h-10 rounded-xl bg-neutral-200 dark:bg-neutral-700 mb-3"></div>
+              <div className="h-6 bg-neutral-200 dark:bg-neutral-700 rounded mb-2"></div>
+              <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-2/3"></div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -111,7 +190,10 @@ export const PrescriptionsPage: React.FC = () => {
                       <p className="text-sm text-neutral-700 dark:text-neutral-300">{rx.instructions}</p>
                     </div>
                     {rx.isActive && rx.daysLeft <= 14 && (
-                      <button className="mt-3 w-full py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-600 hover:to-teal-500 shadow-elevation-1 transition-all hover:scale-[1.02]">
+                      <button 
+                        onClick={() => handleRequestRefill(rx.id)}
+                        className="mt-3 w-full py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-600 hover:to-teal-500 shadow-elevation-1 transition-all hover:scale-[1.02]"
+                      >
                         Request Refill
                       </button>
                     )}
